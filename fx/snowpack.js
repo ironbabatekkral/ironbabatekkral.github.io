@@ -1,4 +1,4 @@
-import { a as e, c as t, d as n, f as r, h as i, i as a, l as o, m as s, n as c, o as l, p as u, r as ee, s as te, t as d, u as f, v as ne, x as p } from "./three.js";
+import { S as e, a as t, c as n, d as r, g as i, h as a, i as o, l as s, m as c, n as l, o as u, p as d, r as ee, s as te, t as f, u as p, y as ne } from "./three.js";
 // src/card-motion.ts
 var m = 900, h = 95, g = 5.5, _ = .5, v = 60, y = 1.5;
 function b(e, t) {
@@ -6,7 +6,7 @@ function b(e, t) {
 }
 var re = class {
 	card;
-	pose = new r();
+	pose = new d();
 	x = {
 		value: 0,
 		velocity: 0,
@@ -94,7 +94,7 @@ var re = class {
 		let { pose: n } = this;
 		n.copy(x), n.multiply(S.makeTranslation(this.originX, this.originY, 0)), S.identity().elements[11] = -1 / m, n.multiply(S), n.multiply(S.makeTranslation(this.centerX - this.originX + this.x.value, this.centerY - this.originY + this.y.value, 0)), t > 0 && n.multiply(S.makeRotationAxis(C, t)), this.hover !== "none" && n.multiply(S.fromArray(new DOMMatrix(this.hover).toFloat32Array())), n.multiply(S.makeTranslation(-this.centerX, -this.centerY, 0)), n.multiply(x);
 	}
-}, x = new r().makeScale(1, -1, 1), S = new r(), C = new p(), ie = ".tilt-card:not(.profile-card)", w = ".site-footer", T = 4, E = 8, D = 10, ae = 160, oe = 950, se = 130, O = 5, ce = 3, le = 260, k = .45, ue = .14, de = 25, et = 68, tt = 34, A = 500, nt = {
+}, x = new d().makeScale(1, -1, 1), S = new d(), C = new e(), ie = ".tilt-card:not(.profile-card)", w = ".site-footer", T = 4, E = 8, D = 10, ae = 160, oe = 950, se = 130, O = 5, ce = 3, le = 260, k = .45, ue = .14, de = 25, et = 68, tt = 34, A = 500, nt = {
 	base: 5,
 	max: 14,
 	rate: .24,
@@ -114,9 +114,9 @@ function ot(e, t) {
 	return n > 0 ? D - Math.sqrt(100 - n * n) : 0;
 }
 function st() {
-	let e = new f(1, 1);
+	let e = new p(1, 1);
 	e.deleteAttribute("normal"), e.deleteAttribute("uv");
-	let t = d(e), n = t.getAttribute("position");
+	let t = f(e), n = t.getAttribute("position");
 	for (let e = 0; e < n.count; e++) {
 		let t = .68 + Math.random() * .45;
 		n.setXYZ(e, n.getX(e) * t, n.getY(e) * t, n.getZ(e) * t);
@@ -125,35 +125,35 @@ function st() {
 	return r.computeVertexNormals(), r;
 }
 function ct() {
-	let e = new f(1, 16);
-	e.deleteAttribute("normal"), e.deleteAttribute("uv");
-	let t = d(e), n = t.getAttribute("position"), r = new p();
-	for (let e = 0; e < n.count; e++) {
-		r.fromBufferAttribute(n, e);
-		let t = Math.sin(r.x * 5 + 1) * Math.sin(r.y * 6 + 2) * Math.sin(r.z * 5) * .07 + Math.sin(r.x * 17 + r.y * 13) * Math.sin(r.z * 19) * .018;
-		r.multiplyScalar(1 + t), n.setXYZ(e, r.x, r.y, r.z);
+	let t = new p(1, 16);
+	t.deleteAttribute("normal"), t.deleteAttribute("uv");
+	let n = f(t), r = n.getAttribute("position"), i = new e();
+	for (let e = 0; e < r.count; e++) {
+		i.fromBufferAttribute(r, e);
+		let t = Math.sin(i.x * 5 + 1) * Math.sin(i.y * 6 + 2) * Math.sin(i.z * 5) * .07 + Math.sin(i.x * 17 + i.y * 13) * Math.sin(i.z * 19) * .018;
+		i.multiplyScalar(1 + t), r.setXYZ(e, i.x, i.y, i.z);
 	}
-	return t.computeVertexNormals(), t;
+	return n.computeVertexNormals(), n;
 }
-function j(d) {
-	let f = new c({
+function j(f) {
+	let p = new l({
 		alpha: !0,
 		antialias: !0
 	});
-	f.setClearColor(0, 0);
+	p.setClearColor(0, 0);
 	let m = document.createElement("style");
 	m.textContent = "\n    .snowpack{position:absolute;top:0;left:0;width:100%;overflow:clip;z-index:800;pointer-events:none}\n    .snowpack canvas{position:absolute;top:0;left:0;will-change:transform}\n    .snowpack-strip{position:absolute;pointer-events:auto;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}\n    .snowpack-ball{position:absolute;top:0;left:0;border-radius:50%;pointer-events:auto;cursor:grab;touch-action:none}\n    .snowpack-strip:active,.snowpack-ball:active{cursor:grabbing}\n    .snowpack.still .snowpack-strip,.snowpack.still .snowpack-ball,.snowpack.still .snowpack-hint{display:none}\n    .snowpack-hint{position:absolute;transform:translate(-100%,-100%);padding-bottom:20px;white-space:nowrap;font:500 .74rem var(--font-mono);color:var(--text-secondary);transition:opacity .4s ease}\n    .snowpack-hint.done{opacity:0}\n    @media print{.snowpack{display:none}}\n  ", document.head.append(m);
 	let h = document.createElement("div");
 	h.className = "snowpack", h.setAttribute("aria-hidden", "true");
 	let g = document.createElement("span");
-	g.className = "snowpack-hint", g.textContent = "karı tut, sürükle, fırlat", h.append(f.domElement, g), document.body.append(h);
-	let _ = new ne(), v = new e(0xffffff, 2.1);
-	v.position.set(-.45, 1, .65), _.add(new o(0xf2f6ff, 5926290, 1.7), v);
+	g.className = "snowpack-hint", g.textContent = "karı tut, sürükle, fırlat", h.append(p.domElement, g), document.body.append(h);
+	let _ = new ne(), v = new t(0xffffff, 2.1);
+	v.position.set(-.45, 1, .65), _.add(new s(0xf2f6ff, 5926290, 1.7), v);
 	let y = new i();
 	y.near = .1, y.far = 1e3, y.position.z = 500;
-	let b = new s({ color: 0xf1f5fb }), x = ct(), S = new n(st(), b, A);
-	S.instanceMatrix.setUsage(l), S.frustumCulled = !1, S.count = 0, _.add(S);
-	let C = /* @__PURE__ */ new Map(), D = /* @__PURE__ */ new Set(), j = /* @__PURE__ */ new Set(), M = [], N = null, P = d, F = 0, I = !0, L = 0, R = 0, z = NaN, B = NaN, V = new r(), H = new te(), lt = new p(), U = {
+	let b = new a({ color: 0xf1f5fb }), x = ct(), S = new r(st(), b, A);
+	S.instanceMatrix.setUsage(u), S.frustumCulled = !1, S.count = 0, _.add(S);
+	let C = /* @__PURE__ */ new Map(), D = /* @__PURE__ */ new Set(), j = /* @__PURE__ */ new Set(), M = [], N = null, P = f, F = 0, I = !0, L = 0, R = 0, z = NaN, B = NaN, V = new d(), H = new te(), lt = new e(), U = {
 		x: 0,
 		y: 0
 	}, W = [], G = new IntersectionObserver((e) => {
@@ -163,7 +163,7 @@ function j(d) {
 		}
 	}, { threshold: .15 });
 	function K() {
-		L = document.documentElement.clientWidth, R = innerHeight + 320, f.setPixelRatio(Math.min(devicePixelRatio || 1, 2)), f.setSize(L, R), y.left = 0, y.right = L, y.top = 0, y.bottom = -R, y.updateProjectionMatrix(), I = !0;
+		L = document.documentElement.clientWidth, R = innerHeight + 320, p.setPixelRatio(Math.min(devicePixelRatio || 1, 2)), p.setSize(L, R), y.left = 0, y.right = L, y.top = 0, y.bottom = -R, y.updateProjectionMatrix(), I = !0;
 	}
 	function q(e) {
 		let t = 0;
@@ -173,15 +173,15 @@ function j(d) {
 	function ut(e, t) {
 		let n = Math.ceil(t / T) + 1, r = Math.random() * 6, i = Math.random() * 6;
 		e.w = t, e.ripple = Float32Array.from({ length: n }, (e, t) => 1 + Math.sin(t * .19 + r) * .3 + Math.sin(t * .47 + i) * .2);
-		let o = e.profile.ground ? .3 : 1, s = P ? e.profile.base : q(e);
-		e.drift = Float32Array.from({ length: n }, (e, t) => 1 + Math.sin(t * .09 * o + i) * .32 + Math.sin(t * .23 * o + r) * .18), e.snow = e.drift.map((e) => e * s);
+		let a = e.profile.ground ? .3 : 1, s = P ? e.profile.base : q(e);
+		e.drift = Float32Array.from({ length: n }, (e, t) => 1 + Math.sin(t * .09 * a + i) * .32 + Math.sin(t * .23 * a + r) * .18), e.snow = e.drift.map((e) => e * s);
 		let c = [];
 		for (let e = 0; e < n - 1; e++) for (let t = 0; t < 7; t++) {
 			let n = e * E + t;
 			c.push(n, n + E, n + 1, n + 1, n + E, n + E + 1);
 		}
 		e.mesh.geometry.dispose();
-		let l = new a();
+		let l = new o();
 		l.setAttribute("position", new ee(new Float32Array(n * E * 3), 3)), l.setIndex(c), e.mesh.geometry = l, e.dirty = !0;
 	}
 	function dt(e) {
@@ -202,19 +202,19 @@ function j(d) {
 		for (let [e, t] of C) e.isConnected || en(e, t);
 		h.style.height = `${document.body.offsetHeight}px`;
 		let e = null;
-		for (let n of document.querySelectorAll(`${ie},${w}`)) {
-			let r = n.offsetWidth;
+		for (let t of document.querySelectorAll(`${ie},${w}`)) {
+			let r = t.offsetWidth;
 			if (!r) continue;
-			let i = n.matches(w) ? rt : nt, o = 0, s = i.ground ? n.offsetHeight : 0;
-			for (let e = n; e; e = e.offsetParent) o += e.offsetLeft, s += e.offsetTop;
-			let c = C.get(n);
-			if (!c) {
+			let i = t.matches(w) ? rt : nt, a = 0, s = i.ground ? t.offsetHeight : 0;
+			for (let e = t; e; e = e.offsetParent) a += e.offsetLeft, s += e.offsetTop;
+			let l = C.get(t);
+			if (!l) {
 				let e = document.createElement("div");
-				e.className = "snowpack-strip", e.style.height = `${i.above + i.below}px`, e.addEventListener("pointerdown", sn), h.append(e), c = {
+				e.className = "snowpack-strip", e.style.height = `${i.above + i.below}px`, e.addEventListener("pointerdown", sn), h.append(e), l = {
 					profile: i,
-					motion: i.ground ? null : new re(n),
-					rig: new t(),
-					mesh: new u(new a(), b),
+					motion: i.ground ? null : new re(t),
+					rig: new n(),
+					mesh: new c(new o(), b),
 					strip: e,
 					left: NaN,
 					top: NaN,
@@ -224,9 +224,9 @@ function j(d) {
 					drift: /* @__PURE__ */ new Float32Array(),
 					visible: !1,
 					dirty: !0
-				}, c.rig.matrixAutoUpdate = !1, c.mesh.frustumCulled = !1, c.rig.add(c.mesh), _.add(c.rig), C.set(n, c), G.observe(n);
+				}, l.rig.matrixAutoUpdate = !1, l.mesh.frustumCulled = !1, l.rig.add(l.mesh), _.add(l.rig), C.set(t, l), G.observe(t);
 			}
-			c.w !== r && (ut(c, r), c.strip.style.width = `${r}px`), c.motion?.place(o, s), (c.left !== o || c.top !== s) && (c.left = o, c.top = s, c.mesh.position.set(o, -s, 0), c.strip.style.left = `${o}px`, c.strip.style.top = `${s - i.above}px`, I = !0), e ??= c;
+			l.w !== r && (ut(l, r), l.strip.style.width = `${r}px`), l.motion?.place(a, s), (l.left !== a || l.top !== s) && (l.left = a, l.top = s, l.mesh.position.set(a, -s, 0), l.strip.style.left = `${a}px`, l.strip.style.top = `${s - i.above}px`, I = !0), e ??= l;
 		}
 		e && (g.style.left = `${e.left + e.w}px`, g.style.top = `${e.top}px`), g.hidden = e === null || q(e) < at;
 	}
@@ -300,25 +300,25 @@ function j(d) {
 		}
 		e.dirty = !0;
 	}
-	function on(e, n, r) {
-		let i = new t(), a = new u(x, b);
+	function on(e, t, r) {
+		let i = new n(), a = new c(x, b);
 		a.scale.set(r * 1.1, r * .95, r * .35), a.rotation.z = Math.random() * 6, i.add(a);
 		for (let e = 0; e < 22; e++) {
-			let t = Math.random() * Math.PI * 2, n = e < 9, a = r * (n ? .55 + Math.random() * .5 : 1.2 + Math.random() ** 2 * 1.3), o = r * (n ? .35 + Math.random() * .35 : .05 + Math.random() * .11), s = new u(x, b);
+			let t = Math.random() * Math.PI * 2, n = e < 9, a = r * (n ? .55 + Math.random() * .5 : 1.2 + Math.random() ** 2 * 1.3), o = r * (n ? .35 + Math.random() * .35 : .05 + Math.random() * .11), s = new c(x, b);
 			s.position.set(Math.cos(t) * a, Math.sin(t) * a, 0), s.scale.set(o * (n ? 1.2 : 1.7), o, o * .4), s.rotation.z = t, i.add(s);
 		}
-		i.position.set(e, -n, 12);
+		i.position.set(e, -t, 12);
 		let o = _;
-		for (let t of C.values()) t.motion?.contains(e, n, 0) && (o = t.rig);
+		for (let n of C.values()) n.motion?.contains(e, t, 0) && (o = n.rig);
 		o.add(i), j.add({
 			group: i,
-			y: n,
+			y: t,
 			age: 0
 		});
 	}
 	function sn(e) {
 		if (P || N || e.button !== 0) return;
-		let t = new u(x, b), n = document.createElement("div");
+		let t = new c(x, b), n = document.createElement("div");
 		n.className = "snowpack-ball";
 		let r = {
 			mesh: t,
@@ -422,7 +422,7 @@ function j(d) {
 			t.group.scale.setScalar(r * (1 - n ** 2)), t.group.position.y = -(t.y + n * n * 46);
 		}
 	}
-	return f.domElement.addEventListener("webglcontextrestored", () => {
+	return p.domElement.addEventListener("webglcontextrestored", () => {
 		I = !0;
 	}), addEventListener("resize", () => {
 		(document.documentElement.clientWidth !== L || Math.abs(innerHeight + 320 - R) >= 120) && K(), J();
@@ -441,7 +441,7 @@ function j(d) {
 			if (!I && z === scrollX && B === scrollY) return;
 			z = scrollX, B = scrollY;
 			let t = B - ae;
-			f.domElement.style.transform = `translate(${z}px,${t}px)`, y.position.x = z, y.position.y = -t, f.render(_, y), I = !1;
+			p.domElement.style.transform = `translate(${z}px,${t}px)`, y.position.x = z, y.position.y = -t, p.render(_, y), I = !1;
 		},
 		setStill: function(e) {
 			if (P = e, h.classList.toggle("still", e), e) for (let e of C.values()) e.motion?.rest();
