@@ -7,7 +7,7 @@ export default defineConfig({
     outDir: '../fx',
     emptyOutDir: true,
     lib: {
-      entry: { snow: 'src/snow.ts', portrait: 'src/portrait.ts' },
+      entry: { weather: 'src/weather.ts', portrait: 'src/portrait.ts' },
       formats: ['es'],
       fileName: (_format, name) => `${name}.js`,
     },

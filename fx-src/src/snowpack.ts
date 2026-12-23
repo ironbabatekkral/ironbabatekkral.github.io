@@ -42,9 +42,11 @@ const MAX_SPLAT = 34;
 const MAX_CHIPS = 500;
 
 interface Profile {
-  /** Resting snow depth. */
+  /** Typical depth, shown as is under reduced motion. */
   base: number;
   max: number;
+  /** Pixels per second that build up while it snows. */
+  rate: number;
   /** Grab area above and below the surface's edge. */
   above: number;
   below: number;
@@ -52,8 +54,11 @@ interface Profile {
   ground: boolean;
 }
 
-const CARD: Profile = { base: 5, max: 14, above: 16, below: 8, ground: false };
-const FOOTER: Profile = { base: 38, max: 72, above: 54, below: 0, ground: true };
+const CARD: Profile = { base: 5, max: 14, rate: 0.24, above: 16, below: 8, ground: false };
+const FOOTER: Profile = { base: 38, max: 72, rate: 1.3, above: 54, below: 0, ground: true };
+const SNOWFALL_STEP = 0.2;
+/** Average card depth from which the hint is worth showing. */
+const HINT_DEPTH = 2.5;
 
 interface Cap {
   profile: Profile;
@@ -68,7 +73,8 @@ interface Cap {
   w: number;
   snow: Float32Array;
   ripple: Float32Array;
-  grow: number;
+  /** How much of the snowfall each column catches, around 1. */
+  drift: Float32Array;
   visible: boolean;
   dirty: boolean;
 }
@@ -149,7 +155,7 @@ function lumpyBall(): BufferGeometry {
   return geometry;
 }
 
-export function createSnowpack(): Snowpack {
+export function createSnowpack(startStill: boolean): Snowpack {
   const renderer = new WebGLRenderer({ alpha: true, antialias: true });
   renderer.setClearColor(0, 0);
 
@@ -198,7 +204,8 @@ export function createSnowpack(): Snowpack {
   const splats = new Set<Splat>();
   let chips: Chip[] = [];
   let held: Ball | null = null;
-  let still = false;
+  let still = startStill;
+  let sinceSnowfall = 0;
   let needsRender = true;
   let viewWidth = 0;
   let viewHeight = 0;
@@ -231,6 +238,12 @@ export function createSnowpack(): Snowpack {
     needsRender = true;
   }
 
+  function averageDepth(cap: Cap): number {
+    let sum = 0;
+    for (const depth of cap.snow) sum += depth;
+    return cap.snow.length ? sum / cap.snow.length : 0;
+  }
+
   function buildCap(cap: Cap, w: number): void {
     const cols = Math.ceil(w / COL) + 1;
     const a = Math.random() * 6;
@@ -239,9 +252,11 @@ export function createSnowpack(): Snowpack {
     cap.ripple = Float32Array.from({ length: cols }, (_, i) =>
       1 + Math.sin(i * 0.19 + a) * 0.3 + Math.sin(i * 0.47 + b) * 0.2);
     const stretch = cap.profile.ground ? 0.3 : 1;
-    cap.snow = Float32Array.from({ length: cols }, (_, i) =>
-      cap.profile.base
-        * (1 + Math.sin(i * 0.09 * stretch + b) * 0.32 + Math.sin(i * 0.23 * stretch + a) * 0.18));
+    // A resized card keeps the amount of snow it had.
+    const depth = still ? cap.profile.base : averageDepth(cap);
+    cap.drift = Float32Array.from({ length: cols }, (_, i) =>
+      1 + Math.sin(i * 0.09 * stretch + b) * 0.32 + Math.sin(i * 0.23 * stretch + a) * 0.18);
+    cap.snow = cap.drift.map((share) => share * depth);
 
     const index: number[] = [];
     for (let i = 0; i < cols - 1; i++) {
@@ -266,7 +281,7 @@ export function createSnowpack(): Snowpack {
     for (let i = 0; i < cap.snow.length; i++) {
       const x = Math.min(cap.w, i * COL);
       const taper = ground ? 1 : Math.sqrt(Math.min(1, Math.min(x, cap.w - x) / 22));
-      const depth = cap.snow[i]! * cap.grow * taper;
+      const depth = cap.snow[i]! * taper;
       const edge = ground ? 0 : -edgeY(x, cap.w);
       const lip = ground ? 0 : Math.min(5, depth * 0.75) * cap.ripple[i]!;
       const bulge = ground ? depth * 0.8 : Math.min(9, depth * 1.3);
@@ -331,7 +346,7 @@ export function createSnowpack(): Snowpack {
           w: 0,
           snow: new Float32Array(),
           ripple: new Float32Array(),
-          grow: still ? 1 : 0,
+          drift: new Float32Array(),
           visible: false,
           dirty: true,
         };
@@ -356,26 +371,30 @@ export function createSnowpack(): Snowpack {
         needsRender = true;
       }
       first ??= cap;
-
-      // Dug-out snow slowly returns.
-      if (!still && cap.visible) {
-        for (let i = 0; i < cap.snow.length; i++) {
-          if (cap.snow[i]! >= profile.base * 0.5) continue;
-          cap.snow[i] = cap.snow[i]! + profile.base * 0.024;
-          cap.dirty = true;
-        }
-      }
     }
     if (first) {
       hint.style.left = `${first.left + first.w}px`;
       hint.style.top = `${first.top}px`;
     }
-    hint.hidden = first === null;
+    hint.hidden = first === null || averageDepth(first) < HINT_DEPTH;
+  }
+
+  /** Every card and the ground whiten while it snows, on screen or not. */
+  function accumulate(seconds: number): void {
+    for (const cap of caps.values()) {
+      const { rate, max } = cap.profile;
+      for (let i = 0; i < cap.snow.length; i++) {
+        const limit = max * Math.min(1, 0.55 + cap.drift[i]! * 0.35);
+        const room = Math.max(0, 1 - cap.snow[i]! / limit);
+        cap.snow[i] = cap.snow[i]! + rate * seconds * cap.drift[i]! * room;
+      }
+      cap.dirty = true;
+    }
   }
 
   function surfaceAt(cap: Cap, x: number): number {
     const i = Math.min(cap.snow.length - 1, Math.max(0, Math.round((x - cap.left) / COL)));
-    return cap.top - cap.snow[i]! * cap.grow;
+    return cap.top - cap.snow[i]!;
   }
 
   function capUnder(x: number, previousY: number, y: number): Cap | null {
@@ -686,11 +705,14 @@ export function createSnowpack(): Snowpack {
       stepSplats(dt);
       needsRender = true;
     }
-    for (const cap of caps.values()) {
-      if (cap.visible && cap.grow < 1) {
-        cap.grow = Math.min(1, cap.grow + dt / 2.5);
-        cap.dirty = true;
+    if (!still) {
+      sinceSnowfall += dt;
+      if (sinceSnowfall >= SNOWFALL_STEP) {
+        accumulate(sinceSnowfall);
+        sinceSnowfall = 0;
       }
+    }
+    for (const cap of caps.values()) {
       if (cap.dirty && (cap.visible || still)) shapeCap(cap);
       if (cap.visible && !still && cap.motion?.update(dt)) {
         cap.rig.matrix.copy(cap.motion.pose);
@@ -715,11 +737,7 @@ export function createSnowpack(): Snowpack {
     still = value;
     layer.classList.toggle('still', value);
     if (!value) return;
-    for (const cap of caps.values()) {
-      cap.motion?.rest();
-      cap.grow = 1;
-      cap.dirty = true;
-    }
+    for (const cap of caps.values()) cap.motion?.rest();
   }
 
   renderer.domElement.addEventListener('webglcontextrestored', () => { needsRender = true; });
@@ -730,6 +748,7 @@ export function createSnowpack(): Snowpack {
     sync();
   });
 
+  layer.classList.toggle('still', still);
   resize();
   sync();
   setInterval(sync, 1000);
