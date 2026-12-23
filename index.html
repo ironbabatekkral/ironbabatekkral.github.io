@@ -45,6 +45,7 @@ function _3(){
     host.current.append(mount);
     const step=by=>{if(!ids)return;index=(index+by+ids.length)%ids.length;setTime(0);setDur(0);player.loadVideoById(ids[index])};
     const play=()=>{ids?player.playVideo():wanted=!0};
+    // On small screens the player stays a small pill until it is tapped.
     // Browsers block sound until the visitor interacts; the player's own buttons handle themselves.
     const onGesture=e=>{root.current?.contains(e.target)||play()};
     const stopListening=()=>{removeEventListener("pointerup",onGesture);removeEventListener("keydown",onGesture)};
@@ -64,7 +65,7 @@ function _3(){
       const info=player.getVideoData();
       info?.title&&setMeta({title:info.title,artist:info.author.replace(/ - Topic$/,"")});
       setPlaying(data===1||data===3&&started);
-      if(data===1){failures=0;setDur(player.getDuration());if(!started){started=!0;stopListening();setMini(!1)}}
+      if(data===1){failures=0;setDur(player.getDuration());if(!started){started=!0;stopListening();matchMedia("(max-width:560px),(max-height:560px)").matches||setMini(!1)}}
       if(data===0)step(1);
     };
     const onError=()=>{ids&&++failures<ids.length?step(1):setMeta({title:"Playlist açılamadı",artist:"YouTube"})};

@@ -25,6 +25,10 @@ const CONTENT_WIDTH = 1064;
 /** Side margin from which the face fits beside the content instead of behind it. */
 const ROOMY_MARGIN = 110;
 const NAV_HEIGHT = 68;
+/** Face size in the top bar, where it goes when there is no free margin. */
+const BAR_FACE = 58;
+const BAR_TEXT = 150;
+const BAR_GAP = 10;
 
 const TEXT_COLS = 220;
 const TEXT_ROWS = 64;
@@ -108,8 +112,9 @@ const vertexShader = /* glsl */ `
 
     vec4 view = viewMatrix * vec4(p, 1.0);
     gl_Position = projectionMatrix * view;
-    gl_PointSize = max(1.0, size / uCols * 1.15) * uDpr * (0.75 + lum * 0.6)
-      * ${DISTANCE}.0 / -view.z;
+    // Down to one device pixel, so a small face keeps its eyes.
+    gl_PointSize = max(1.0, size / uCols * 1.15 * uDpr * (0.75 + lum * 0.6)
+      * ${DISTANCE}.0 / -view.z);
 
     vLum = lum;
     vHeat = clamp(push * 0.7 + abs(jump) * 3.0 + uShock + flight * 0.7 + abs(uLag) * seed.z * 0.006, 0.0, 1.0);
@@ -263,6 +268,7 @@ export function createCloud(host: HTMLElement): void {
   const style = document.createElement('style');
   style.textContent = `
     .portrait-cloud{position:fixed;top:0;left:0;z-index:-1;pointer-events:none}
+    .portrait-cloud.in-bar{z-index:901}
     .has-cloud .profile-pic,.has-cloud+.profile-photo-caption{opacity:0}
     @media print{.portrait-cloud{display:none}.has-cloud .profile-pic,.has-cloud+.profile-photo-caption{opacity:1}}
   `;
@@ -280,10 +286,17 @@ export function createCloud(host: HTMLElement): void {
   camera.position.z = DISTANCE;
   let width = 0;
   let height = 0;
+  let margin = 0;
+  /** Beside the content if it fits there, otherwise in the top bar. */
+  let roomy = true;
+  const logo = document.querySelector<HTMLElement>('.nav-logo')!;
 
   function resize(): void {
     width = document.documentElement.clientWidth;
     height = innerHeight;
+    margin = (width - CONTENT_WIDTH) / 2;
+    roomy = margin >= ROOMY_MARGIN;
+    canvas.classList.toggle('in-bar', !roomy);
     const dpr = Math.min(devicePixelRatio || 1, 2);
     face.uniforms.uDpr.value = dpr;
     text.uniforms.uDpr.value = dpr;
@@ -305,22 +318,35 @@ export function createCloud(host: HTMLElement): void {
       textOut.set(x, height / 2 - below.top - below.height / 2, Math.min(380, width - 40), 1);
       return;
     }
-    const margin = (width - CONTENT_WIDTH) / 2;
-    const roomy = margin >= ROOMY_MARGIN;
-    const size = roomy ? Math.min(360, margin * 1.04) : 84;
-    const inset = roomy ? margin / 2 : 62;
-    const drop = roomy ? Math.max(size / 2 + 16, height * 0.24) : size / 2 + 4;
-    const y = height / 2 - NAV_HEIGHT - drop;
-    // Without a free margin it sits small and faint above the headings, since text scrolls over it.
-    const x = (side === 'left' ? -1 : 1) * (width / 2 - inset);
-    out.set(x, y, size, roomy ? 0.9 : 0.5);
-    // Too small to read there, so the text stays away.
-    textOut.set(x, y - size * 0.57, size, roomy ? 0.95 : 0);
+    const sign = side === 'left' ? -1 : 1;
+    if (roomy) {
+      const size = Math.min(360, margin * 1.04);
+      const x = sign * (width / 2 - margin / 2);
+      const y = height / 2 - NAV_HEIGHT - Math.max(size / 2 + 16, height * 0.24);
+      out.set(x, y, size, 0.9);
+      textOut.set(x, y - size * 0.57, size, 0.95);
+      return;
+    }
+    // The free stretch of the bar runs from the logo to the links or the menu button.
+    const bar = logo.getBoundingClientRect();
+    let end = width;
+    for (let el = logo.nextElementSibling; el; el = el.nextElementSibling) {
+      const box = el.getBoundingClientRect();
+      if (box.width > 0) end = Math.min(end, box.left);
+    }
+    const start = bar.right + BAR_GAP;
+    end -= BAR_GAP;
+    const words = Math.max(0, Math.min(BAR_TEXT, end - start - BAR_FACE - BAR_GAP));
+    const x = sign < 0 ? start + BAR_FACE / 2 : end - BAR_FACE / 2;
+    const y = height / 2 - bar.top - bar.height / 2;
+    out.set(x - width / 2, y, BAR_FACE, 1);
+    textOut.set(x - width / 2 - sign * (BAR_FACE / 2 + BAR_GAP + words / 2), y, words, words > 90 ? 1 : 0);
   }
 
   function wantedStop(): Stop {
     const box = host.getBoundingClientRect();
-    if (box.top + box.height / 2 > NAV_HEIGHT + 20) return HOME;
+    // In front of the bar it has to leave before the photo slides over the logo.
+    if ((roomy ? box.top + box.height / 2 - 20 : box.top) > NAV_HEIGHT) return HOME;
     let wanted = STOPS[0]!;
     for (const stop of STOPS) {
       const section = document.getElementById(stop.id);
@@ -425,7 +451,8 @@ export function createCloud(host: HTMLElement): void {
 
     const scrolled = scrollY - lastScroll;
     lastScroll = scrollY;
-    const pull = to === HOME ? 0 : Math.max(-220, Math.min(220, (scrolled / dt) * 0.09));
+    const reach = to === HOME ? 0 : roomy ? 220 : 26;
+    const pull = Math.max(-reach, Math.min(reach, (scrolled / dt) * 0.09));
     u.uLag.value += (pull - u.uLag.value) * (1 - Math.exp(-dt * 7));
 
     const px = pointer.x - width / 2;
