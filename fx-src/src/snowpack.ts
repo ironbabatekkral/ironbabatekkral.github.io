@@ -3,6 +3,7 @@ import {
   BufferGeometry,
   DirectionalLight,
   DynamicDrawUsage,
+  Euler,
   Group,
   HemisphereLight,
   IcosahedronGeometry,
@@ -16,6 +17,7 @@ import {
   WebGLRenderer,
 } from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { CardMotion } from './card-motion';
 
 // World units are CSS pixels in document space, with y negated because three.js points it up.
 
@@ -25,14 +27,19 @@ const COL = 4;
 const ROWS = 8;
 const RADIUS = 10;
 const OVERSCAN = 160;
-const GRAVITY = 1700;
-const MAX_BALL = 42;
+const GRAVITY = 950;
+const MAX_BALL = 130;
 const MIN_BALL = 5;
-const PACKING = 1.8;
+const PACKING = 3;
 const THROW_SPEED = 260;
-const FLIGHT_TIME = 0.5;
+const FLIGHT_TIME = 0.45;
+/** Lets a ball clear the card it was picked up from before cards start to stop it. */
+const CLEAR_TIME = 0.14;
+const REST_SECONDS = 25;
+const NAV_HEIGHT = 68;
 const SPLAT_LIFE = 5;
-const MAX_CHIPS = 240;
+const MAX_SPLAT = 34;
+const MAX_CHIPS = 500;
 
 interface Profile {
   /** Resting snow depth. */
@@ -50,6 +57,10 @@ const FOOTER: Profile = { base: 38, max: 72, above: 54, below: 0, ground: true }
 
 interface Cap {
   profile: Profile;
+  /** Null for the ground, which does not move. */
+  motion: CardMotion | null;
+  /** Follows the card; holds its snow and the splats stuck to it. */
+  rig: Group;
   mesh: Mesh<BufferGeometry, MeshLambertMaterial>;
   strip: HTMLDivElement;
   left: number;
@@ -64,16 +75,19 @@ interface Cap {
 
 interface Ball {
   mesh: Mesh;
+  /** Invisible grab target that follows the ball. */
+  handle: HTMLDivElement;
   x: number;
   y: number;
   vx: number;
   vy: number;
   area: number;
   age: number;
-  state: 'held' | 'dropped' | 'thrown';
+  state: 'held' | 'resting' | 'thrown';
 }
 
 interface Chip {
+  tumble: number;
   x: number;
   y: number;
   vx: number;
@@ -101,8 +115,24 @@ function edgeY(x: number, w: number): number {
   return inset > 0 ? RADIUS - Math.sqrt(RADIUS * RADIUS - inset * inset) : 0;
 }
 
+/** An angular broken piece: a coarse ball with jittered corners and flat faces. */
+function brokenPiece(): BufferGeometry {
+  const source = new IcosahedronGeometry(1, 1);
+  source.deleteAttribute('normal');
+  source.deleteAttribute('uv');
+  const welded = mergeVertices(source);
+  const position = welded.getAttribute('position');
+  for (let i = 0; i < position.count; i++) {
+    const k = 0.68 + Math.random() * 0.45;
+    position.setXYZ(i, position.getX(i) * k, position.getY(i) * k, position.getZ(i) * k);
+  }
+  const geometry = welded.toNonIndexed();
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
 function lumpyBall(): BufferGeometry {
-  const source = new IcosahedronGeometry(1, 6);
+  const source = new IcosahedronGeometry(1, 16);
   source.deleteAttribute('normal');
   source.deleteAttribute('uv');
   const geometry = mergeVertices(source);
@@ -128,8 +158,9 @@ export function createSnowpack(): Snowpack {
     .snowpack{position:absolute;top:0;left:0;width:100%;overflow:clip;z-index:800;pointer-events:none}
     .snowpack canvas{position:absolute;top:0;left:0;will-change:transform}
     .snowpack-strip{position:absolute;pointer-events:auto;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
-    .snowpack-strip:active{cursor:grabbing}
-    .snowpack.still .snowpack-strip,.snowpack.still .snowpack-hint{display:none}
+    .snowpack-ball{position:absolute;top:0;left:0;border-radius:50%;pointer-events:auto;cursor:grab;touch-action:none}
+    .snowpack-strip:active,.snowpack-ball:active{cursor:grabbing}
+    .snowpack.still .snowpack-strip,.snowpack.still .snowpack-ball,.snowpack.still .snowpack-hint{display:none}
     .snowpack-hint{position:absolute;transform:translate(-100%,-100%);padding-bottom:20px;white-space:nowrap;font:500 .74rem var(--font-mono);color:var(--text-secondary);transition:opacity .4s ease}
     .snowpack-hint.done{opacity:0}
     @media print{.snowpack{display:none}}
@@ -156,7 +187,7 @@ export function createSnowpack(): Snowpack {
 
   const material = new MeshLambertMaterial({ color: 0xf1f5fb });
   const ballGeometry = lumpyBall();
-  const chipMesh = new InstancedMesh(new IcosahedronGeometry(1, 1), material, MAX_CHIPS);
+  const chipMesh = new InstancedMesh(brokenPiece(), material, MAX_CHIPS);
   chipMesh.instanceMatrix.setUsage(DynamicDrawUsage);
   chipMesh.frustumCulled = false;
   chipMesh.count = 0;
@@ -174,7 +205,8 @@ export function createSnowpack(): Snowpack {
   let drawnX = NaN;
   let drawnY = NaN;
   const matrix = new Matrix4();
-  const spinAxis = new Vector3();
+  const turn = new Euler();
+  const size = new Vector3();
 
   const pointer = { x: 0, y: 0 };
   let trail: { x: number; y: number; t: number }[] = [];
@@ -257,7 +289,7 @@ export function createSnowpack(): Snowpack {
 
   function removeCap(card: HTMLElement, cap: Cap): void {
     visibility.unobserve(card);
-    scene.remove(cap.mesh);
+    scene.remove(cap.rig);
     cap.mesh.geometry.dispose();
     cap.strip.remove();
     caps.delete(card);
@@ -286,10 +318,12 @@ export function createSnowpack(): Snowpack {
         const strip = document.createElement('div');
         strip.className = 'snowpack-strip';
         strip.style.height = `${profile.above + profile.below}px`;
-        strip.addEventListener('pointerdown', grab);
+        strip.addEventListener('pointerdown', scoop);
         layer.append(strip);
         cap = {
           profile,
+          motion: profile.ground ? null : new CardMotion(card),
+          rig: new Group(),
           mesh: new Mesh(new BufferGeometry(), material),
           strip,
           left: NaN,
@@ -301,7 +335,10 @@ export function createSnowpack(): Snowpack {
           visible: false,
           dirty: true,
         };
-        scene.add(cap.mesh);
+        cap.rig.matrixAutoUpdate = false;
+        cap.mesh.frustumCulled = false;
+        cap.rig.add(cap.mesh);
+        scene.add(cap.rig);
         caps.set(card, cap);
         visibility.observe(card);
       }
@@ -309,6 +346,7 @@ export function createSnowpack(): Snowpack {
         buildCap(cap, w);
         cap.strip.style.width = `${w}px`;
       }
+      cap.motion?.place(left, top);
       if (cap.left !== left || cap.top !== top) {
         cap.left = left;
         cap.top = top;
@@ -365,7 +403,7 @@ export function createSnowpack(): Snowpack {
   function land(x: number, previousY: number, y: number, r: number): boolean {
     const cap = capUnder(x, previousY, y);
     if (!cap) return false;
-    settle(cap, x, r * 0.5, 2);
+    settle(cap, x, Math.min(5, r * 0.5), 2);
     return true;
   }
 
@@ -373,20 +411,53 @@ export function createSnowpack(): Snowpack {
     return Math.sqrt(ball.area / Math.PI);
   }
 
-  function burst(x: number, y: number, r: number, vx: number, vy: number): void {
-    const count = Math.min(MAX_CHIPS - chips.length, Math.round(8 + r * 0.9));
+  function shatter(x: number, y: number, r: number, vx: number, vy: number): void {
+    for (const cap of caps.values()) {
+      if (!cap.visible || !cap.motion?.contains(x, y, r * 0.4)) continue;
+      cap.motion.hit(x, y, r, vx, vy);
+      shakeOff(cap, Math.min(0.75, r / 90));
+    }
+    const chunks = Math.round(9 + r * 0.12);
+    const count = Math.min(MAX_CHIPS - chips.length, chunks + Math.round(20 + r * 1.4));
     for (let i = 0; i < count; i++) {
       const angle = Math.random() * Math.PI * 2;
-      const speed = 50 + Math.random() * (110 + r * 5);
+      const chunk = i < chunks;
+      const start = Math.random() * r * 0.7;
+      const speed = chunk ? 90 + Math.random() * (90 + r * 2) : 80 + Math.random() * (220 + r * 5);
       chips.push({
-        x,
-        y,
-        vx: vx * 0.12 + Math.cos(angle) * speed,
-        vy: vy * 0.08 + Math.sin(angle) * speed - 90,
-        r: 1 + Math.random() * r * 0.14,
+        tumble: Math.random() * 6 - 3,
+        x: x + Math.cos(angle) * start,
+        y: y + Math.sin(angle) * start,
+        vx: vx * 0.15 + Math.cos(angle) * speed,
+        vy: vy * 0.1 + Math.sin(angle) * speed - 90,
+        r: chunk ? r * (0.16 + Math.random() * 0.2) : 1 + Math.random() * (1.5 + r * 0.06),
         age: 0,
       });
     }
+  }
+
+  function overCard(x: number, y: number): boolean {
+    for (const cap of caps.values()) if (cap.visible && cap.motion?.contains(x, y, 0)) return true;
+    return false;
+  }
+
+  /** Drops part of a card's snow as loose bits. */
+  function shakeOff(cap: Cap, share: number): void {
+    for (let i = 0; i < cap.snow.length; i++) {
+      const lost = cap.snow[i]! * share * Math.random();
+      cap.snow[i] = cap.snow[i]! - lost;
+      if (lost < 1 || Math.random() > 0.35 || chips.length >= MAX_CHIPS) continue;
+      chips.push({
+        tumble: Math.random() * 6 - 3,
+        x: cap.left + i * COL,
+        y: cap.top + 6,
+        vx: Math.random() * 80 - 40,
+        vy: Math.random() * -120,
+        r: 1 + Math.random() * lost * 0.6,
+        age: 0,
+      });
+    }
+    cap.dirty = true;
   }
 
   function splatter(x: number, y: number, r: number): void {
@@ -408,46 +479,64 @@ export function createSnowpack(): Snowpack {
       group.add(drop);
     }
     group.position.set(x, -y, 12);
-    scene.add(group);
+    let parent: Scene | Group = scene;
+    for (const cap of caps.values()) if (cap.motion?.contains(x, y, 0)) parent = cap.rig;
+    parent.add(group);
     splats.add({ group, y, age: 0 });
   }
 
-  function grab(event: PointerEvent): void {
+  function scoop(event: PointerEvent): void {
     if (still || held || event.button !== 0) return;
-    event.preventDefault();
-    const strip = event.currentTarget as HTMLDivElement;
     const mesh = new Mesh(ballGeometry, material);
-    scene.add(mesh);
-    pointer.x = event.clientX;
-    pointer.y = event.clientY;
-    trail = [];
+    const handle = document.createElement('div');
+    handle.className = 'snowpack-ball';
     const ball: Ball = {
       mesh,
-      x: pointer.x + scrollX,
-      y: pointer.y + scrollY,
+      handle,
+      x: event.clientX + scrollX,
+      y: event.clientY + scrollY,
       vx: 0,
       vy: 0,
       area: Math.PI * MIN_BALL * MIN_BALL,
       age: 0,
       state: 'held',
     };
-    held = ball;
+    handle.addEventListener('pointerdown', (e) => hold(ball, e));
+    scene.add(mesh);
+    layer.append(handle);
     balls.add(ball);
     hint.classList.add('done');
+    hold(ball, event);
+  }
+
+  function hold(ball: Ball, event: PointerEvent): void {
+    if (still || held || event.button !== 0 || ball.state === 'thrown') return;
+    event.preventDefault();
+    const { handle } = ball;
+    // Keeps the ball where it is under the pointer instead of snapping its centre there.
+    const offsetX = ball.x - event.clientX - scrollX;
+    const offsetY = ball.y - event.clientY - scrollY;
+    pointer.x = event.clientX + offsetX;
+    pointer.y = event.clientY + offsetY;
+    trail = [];
+    ball.state = 'held';
+    held = ball;
 
     const move = (e: PointerEvent): void => {
       if (e.pointerId !== event.pointerId) return;
-      pointer.x = e.clientX;
-      pointer.y = e.clientY;
+      pointer.x = e.clientX + offsetX;
+      pointer.y = e.clientY + offsetY;
       trail.push({ x: e.clientX, y: e.clientY, t: e.timeStamp });
       while (trail.length > 2 && e.timeStamp - trail[0]!.t > 90) trail.shift();
     };
-    // Fires after pointerup, pointercancel, and removal of the strip alike.
+    // Fires after pointerup and pointercancel alike.
     const release = (e: PointerEvent): void => {
       if (e.pointerId !== event.pointerId) return;
-      strip.removeEventListener('pointermove', move);
-      strip.removeEventListener('lostpointercapture', release);
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('lostpointercapture', release);
       held = null;
+      ball.state = 'resting';
+      ball.age = 0;
       const from = trail[0];
       const to = trail.at(-1);
       if (from && to && to.t > from.t && e.timeStamp - to.t < 90) {
@@ -458,20 +547,26 @@ export function createSnowpack(): Snowpack {
         const limit = Math.min(1, 1900 / speed);
         ball.vx *= limit;
         ball.vy *= limit;
-        ball.state = speed > THROW_SPEED ? 'thrown' : 'dropped';
-      } else {
-        ball.state = 'dropped';
+        if (speed > THROW_SPEED) ball.state = 'thrown';
       }
-      ball.age = 0;
     };
-    strip.addEventListener('pointermove', move);
-    strip.addEventListener('lostpointercapture', release);
-    strip.setPointerCapture(event.pointerId);
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('lostpointercapture', release);
+    handle.setPointerCapture(event.pointerId);
+  }
+
+  function touchesSnow(ball: Ball, r: number): boolean {
+    for (const cap of caps.values()) {
+      if (!cap.visible || ball.x < cap.left || ball.x > cap.left + cap.w) continue;
+      if (ball.y + r >= surfaceAt(cap, ball.x) - 6 && ball.y - r <= cap.top) return true;
+    }
+    return false;
   }
 
   function gather(ball: Ball, dt: number): void {
     const r = radiusOf(ball);
-    if (r >= MAX_BALL) return;
+    // Leaves room to steer on phones.
+    if (r >= Math.min(MAX_BALL, viewWidth * 0.28)) return;
     const reach = Math.max(12, r);
     for (const cap of caps.values()) {
       if (!cap.visible || ball.x + reach < cap.left || ball.x - reach > cap.left + cap.w) continue;
@@ -497,72 +592,73 @@ export function createSnowpack(): Snowpack {
 
   function removeBall(ball: Ball): void {
     scene.remove(ball.mesh);
+    ball.handle.remove();
     balls.delete(ball);
   }
 
   function stepBall(ball: Ball, dt: number): void {
-    const previousX = ball.x;
-    const previousY = ball.y;
     ball.age += dt;
     let scale = radiusOf(ball);
 
     if (ball.state === 'held') {
+      const previousX = ball.x;
       ball.x = pointer.x + scrollX;
       ball.y = pointer.y + scrollY;
+      // Rolls only while in contact with snow; in the air it keeps its orientation.
+      if (touchesSnow(ball, scale)) ball.mesh.rotation.z -= (ball.x - previousX) / scale;
       gather(ball, dt);
       scale = radiusOf(ball);
-    } else {
-      ball.vy += GRAVITY * dt;
-      ball.x += ball.vx * dt;
-      ball.y += ball.vy * dt;
-      if (ball.state === 'thrown') {
-        // Shrinks as it flies away from the viewer, then hits the page.
-        scale *= 1 - 0.35 * Math.min(1, ball.age / FLIGHT_TIME);
-        if (ball.age >= FLIGHT_TIME) {
-          splatter(ball.x, ball.y, scale);
-          burst(ball.x, ball.y, scale, ball.vx, ball.vy);
-          removeBall(ball);
-          return;
-        }
-      } else {
-        const cap = capUnder(ball.x, previousY + scale, ball.y + scale);
-        if (cap) {
-          settle(cap, ball.x, Math.min(cap.profile.max, scale * 0.6), Math.max(2, scale / COL));
-          burst(ball.x, ball.y + scale * 0.5, scale, 0, 0);
-          removeBall(ball);
-          return;
-        }
-        if (ball.y - scrollY > innerHeight + OVERSCAN) {
-          removeBall(ball);
-          return;
-        }
+    } else if (ball.state === 'thrown') {
+      // Flies straight, shrinking away from the viewer, and breaks on the page or a screen edge.
+      const x = ball.x + ball.vx * dt;
+      const y = ball.y + ball.vy * dt;
+      ball.x = Math.min(scrollX + viewWidth, Math.max(scrollX, x));
+      ball.y = Math.min(scrollY + innerHeight, Math.max(scrollY + NAV_HEIGHT, y));
+      scale *= 1 - 0.25 * Math.min(1, ball.age / FLIGHT_TIME);
+      if (ball.age >= FLIGHT_TIME || ball.x !== x || ball.y !== y
+        || (ball.age >= CLEAR_TIME && overCard(ball.x, ball.y))) {
+        splatter(ball.x, ball.y, Math.min(MAX_SPLAT, scale));
+        shatter(ball.x, ball.y, scale, ball.vx, ball.vy);
+        removeBall(ball);
+        return;
+      }
+    } else if (ball.age > REST_SECONDS) {
+      ball.area *= Math.exp(-dt * 0.6);
+      if (scale < MIN_BALL) {
+        removeBall(ball);
+        return;
       }
     }
 
-    const dx = ball.x - previousX;
-    const dy = ball.y - previousY;
-    const distance = Math.hypot(dx, dy);
-    if (distance > 0) {
-      spinAxis.set(dy / distance, dx / distance, 0);
-      ball.mesh.rotateOnWorldAxis(spinAxis, distance / scale);
-    }
     ball.mesh.scale.setScalar(scale);
-    ball.mesh.position.set(ball.x, -ball.y, 60);
+    ball.mesh.position.set(ball.x, -ball.y, 160);
+    const grip = Math.max(18, scale);
+    ball.handle.style.width = `${grip * 2}px`;
+    ball.handle.style.height = `${grip * 2}px`;
+    ball.handle.style.transform = `translate(${ball.x - grip}px,${ball.y - grip}px)`;
   }
 
   function stepChips(dt: number): void {
     chips = chips.filter((chip) => {
       const previousY = chip.y;
       chip.age += dt;
-      chip.vy += GRAVITY * 0.55 * dt;
+      chip.vy += GRAVITY * dt;
       chip.x += chip.vx * dt;
       chip.y += chip.vy * dt;
-      return chip.age < 2 && !land(chip.x, previousY, chip.y, chip.r);
+      if (chip.age >= 2) return false;
+      const cap = capUnder(chip.x, previousY, chip.y);
+      if (!cap) return true;
+      settle(cap, chip.x, Math.min(5, chip.r * 0.5), 2);
+      if (chip.r > 7) cap.motion?.nudge(chip.x, chip.r);
+      return false;
     });
     chipMesh.count = chips.length;
     chips.forEach((chip, i) => {
       const r = chip.r * Math.min(1, (2 - chip.age) * 2);
-      matrix.makeScale(r, r, r).setPosition(chip.x, -chip.y, 40);
+      const angle = chip.tumble * (2 + chip.age * 1.6);
+      turn.set(angle, angle * 0.7, chip.tumble * 2);
+      matrix.makeRotationFromEuler(turn);
+      matrix.scale(size.set(r * (1 + chip.tumble * 0.09), r, r)).setPosition(chip.x, -chip.y, 100);
       chipMesh.setMatrixAt(i, matrix);
     });
     chipMesh.instanceMatrix.needsUpdate = true;
@@ -573,7 +669,7 @@ export function createSnowpack(): Snowpack {
       splat.age += dt;
       const melt = Math.max(0, splat.age - 1.5) / (SPLAT_LIFE - 1.5);
       if (melt >= 1) {
-        scene.remove(splat.group);
+        splat.group.removeFromParent();
         splats.delete(splat);
         continue;
       }
@@ -596,6 +692,11 @@ export function createSnowpack(): Snowpack {
         cap.dirty = true;
       }
       if (cap.dirty && (cap.visible || still)) shapeCap(cap);
+      if (cap.visible && !still && cap.motion?.update(dt)) {
+        cap.rig.matrix.copy(cap.motion.pose);
+        cap.rig.matrixWorldNeedsUpdate = true;
+        needsRender = true;
+      }
     }
     if (!needsRender && drawnX === scrollX && drawnY === scrollY) return;
 
@@ -615,6 +716,7 @@ export function createSnowpack(): Snowpack {
     layer.classList.toggle('still', value);
     if (!value) return;
     for (const cap of caps.values()) {
+      cap.motion?.rest();
       cap.grow = 1;
       cap.dirty = true;
     }
