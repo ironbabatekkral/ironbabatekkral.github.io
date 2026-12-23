@@ -26,22 +26,40 @@ const CONTENT_WIDTH = 1064;
 const ROOMY_MARGIN = 110;
 const NAV_HEIGHT = 68;
 
-type Side = 'photo' | 'left' | 'right';
+const TEXT_COLS = 220;
+const TEXT_ROWS = 64;
+const TEXT_FONT = '"JetBrains Mono", monospace';
+/** Seconds a line stays up, and the pause before the next one. */
+const TEXT_SHOWN = 5.5;
+const TEXT_PAUSE = 2.2;
 
-/** Where the face waits while each section is on screen. */
-const STOPS: readonly (readonly [string, Side])[] = [
-  ['about', 'right'],
-  ['skills', 'left'],
-  ['projects', 'right'],
-  ['timeline', 'left'],
-  ['contact', 'right'],
+interface Stop {
+  /** Section id. */
+  id: string;
+  side: 'photo' | 'left' | 'right';
+  lines: string[];
+}
+
+const HOME: Stop = {
+  id: 'hero',
+  side: 'photo',
+  lines: ['çok mu ilgini çekti?', 'bakma öyle', 'tıklasana', 'hâlâ bakıyorsun', 'aşağı in, gelirim'],
+};
+/** Where the face waits while each section is on screen, and what it says there. */
+const STOPS: readonly Stop[] = [
+  { id: 'about', side: 'right', lines: ['peşindeyim', 'okuyor musun gerçekten?'] },
+  { id: 'skills', side: 'left', lines: ['burada da varım', 'say bakalım'] },
+  { id: 'projects', side: 'right', lines: ['üçünü göremezsin', 'kodu kurcala'] },
+  { id: 'timeline', side: 'left', lines: ['geçmişi mi kurcalıyorsun?', 'karta tıkla'] },
+  { id: 'contact', side: 'right', lines: ['yazacak mısın?', 'buraya kadar geldin'] },
 ];
+const HIT_LINES = ['acıdı', 'yapma', 'toplanıyorum', 'bir daha dene'];
 
 const vertexShader = /* glsl */ `
   attribute float lumA;
   attribute float lumB;
   attribute vec3 seed;
-  uniform float uTime, uMorph, uTravel, uShock, uGlitch, uLag, uDpr;
+  uniform float uTime, uMorph, uTravel, uShock, uGlitch, uLag, uDpr, uCols, uBands;
   uniform vec2 uPointer;
   uniform vec4 uFrom, uTo; // x, y, size, opacity
   uniform mat3 uTurn;
@@ -66,7 +84,7 @@ const vertexShader = /* glsl */ `
 
     // Slices of the image jump sideways.
     float tick = floor(uTime * 14.0);
-    float band = floor(position.y * 22.0);
+    float band = floor(position.y * uBands);
     float jump = step(0.72, hash(band + tick)) * (hash(band * 3.7 + tick) - 0.5) * uGlitch;
     p.x += jump * size * 0.5;
 
@@ -90,7 +108,7 @@ const vertexShader = /* glsl */ `
 
     vec4 view = viewMatrix * vec4(p, 1.0);
     gl_Position = projectionMatrix * view;
-    gl_PointSize = max(1.0, size / ${GRID}.0 * 1.15) * uDpr * (0.75 + lum * 0.6)
+    gl_PointSize = max(1.0, size / uCols * 1.15) * uDpr * (0.75 + lum * 0.6)
       * ${DISTANCE}.0 / -view.z;
 
     vLum = lum;
@@ -149,6 +167,92 @@ function sample(image: HTMLImageElement): Float32Array {
   return lum;
 }
 
+/** Brightness per grid cell of a short text, on two lines when `wrap` is set. */
+function drawText(text: string, wrap: boolean): Float32Array {
+  const canvas = document.createElement('canvas');
+  canvas.width = TEXT_COLS;
+  canvas.height = TEXT_ROWS;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+  const lines = [text];
+  if (wrap && text.includes(' ')) {
+    // Breaks at the space nearest the middle.
+    const middle = text.length / 2;
+    let split = -1;
+    for (let i = text.indexOf(' '); i !== -1; i = text.indexOf(' ', i + 1)) {
+      if (split === -1 || Math.abs(i - middle) < Math.abs(split - middle)) split = i;
+    }
+    lines.splice(0, 1, text.slice(0, split), text.slice(split + 1));
+  }
+  ctx.font = `700 100px ${TEXT_FONT}`;
+  const widest = Math.max(...lines.map((line) => ctx.measureText(line).width));
+  const size = Math.min(26, ((TEXT_COLS - 6) / widest) * 100);
+  ctx.font = `700 ${size}px ${TEXT_FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#fff';
+  lines.forEach((line, i) => {
+    ctx.fillText(line, TEXT_COLS / 2, TEXT_ROWS / 2 + (i - (lines.length - 1) / 2) * size * 1.2);
+  });
+  const { data } = ctx.getImageData(0, 0, TEXT_COLS, TEXT_ROWS);
+  return Float32Array.from({ length: TEXT_COLS * TEXT_ROWS }, (_, i) => data[i * 4 + 3]! / 255);
+}
+
+/** A grid of points that takes the shape of a brightness map and can dissolve into another one. */
+class Swarm {
+  readonly uniforms = {
+    uTime: { value: 0 },
+    uMorph: { value: 1 },
+    uTravel: { value: 1 },
+    uShock: { value: 0 },
+    uGlitch: { value: 0 },
+    uLag: { value: 0 },
+    uDpr: { value: 1 },
+    uCols: { value: 1 },
+    uBands: { value: 1 },
+    uPointer: { value: new Vector2(1e5, 1e5) },
+    uFrom: { value: new Vector4() },
+    uTo: { value: new Vector4() },
+    uTurn: { value: new Matrix3() },
+  };
+  readonly points: Points;
+  private readonly lumA: BufferAttribute;
+  private readonly lumB: BufferAttribute;
+
+  constructor(cols: number, rows: number, bands: number) {
+    const count = cols * rows;
+    const position = new Float32Array(count * 3);
+    const seed = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      position[i * 3] = ((i % cols) + 0.5) / cols - 0.5;
+      position[i * 3 + 1] = (rows / 2 - Math.floor(i / cols) - 0.5) / cols;
+      for (let k = 0; k < 3; k++) seed[i * 3 + k] = Math.random();
+    }
+    this.lumA = new BufferAttribute(new Float32Array(count), 1);
+    this.lumB = new BufferAttribute(new Float32Array(count), 1);
+    const geometry = new BufferGeometry();
+    geometry.setAttribute('position', new BufferAttribute(position, 3));
+    geometry.setAttribute('seed', new BufferAttribute(seed, 3));
+    geometry.setAttribute('lumA', this.lumA);
+    geometry.setAttribute('lumB', this.lumB);
+    this.uniforms.uCols.value = cols;
+    this.uniforms.uBands.value = bands;
+    this.points = new Points(geometry, new ShaderMaterial({
+      uniforms: this.uniforms, vertexShader, fragmentShader, transparent: true, depthWrite: false,
+    }));
+    this.points.frustumCulled = false;
+  }
+
+  /** Takes the shape of a new brightness map; null dissolves into nothing. */
+  become(lum: Float32Array | null): void {
+    this.lumA.copyArray(this.lumB.array);
+    if (lum) this.lumB.copyArray(lum);
+    else this.lumB.array.fill(0);
+    this.lumA.needsUpdate = true;
+    this.lumB.needsUpdate = true;
+    this.uniforms.uMorph.value = 0;
+  }
+}
+
 export function createCloud(host: HTMLElement): void {
   const renderer = new WebGLRenderer({ alpha: true, antialias: false });
   renderer.setClearColor(0, 0);
@@ -159,47 +263,19 @@ export function createCloud(host: HTMLElement): void {
   const style = document.createElement('style');
   style.textContent = `
     .portrait-cloud{position:fixed;top:0;left:0;z-index:-1;pointer-events:none}
-    .profile-pic-wrapper.has-cloud .profile-pic{opacity:0!important}
-    @media print{.portrait-cloud{display:none}.profile-pic-wrapper.has-cloud .profile-pic{opacity:1!important}}
+    .has-cloud .profile-pic,.has-cloud+.profile-photo-caption{opacity:0}
+    @media print{.portrait-cloud{display:none}.has-cloud .profile-pic,.has-cloud+.profile-photo-caption{opacity:1}}
   `;
   document.head.append(style);
   document.body.append(canvas);
 
-  const count = GRID * GRID;
-  const position = new Float32Array(count * 3);
-  const seed = new Float32Array(count * 3);
-  for (let i = 0; i < count; i++) {
-    position[i * 3] = ((i % GRID) + 0.5) / GRID - 0.5;
-    position[i * 3 + 1] = 0.5 - (Math.floor(i / GRID) + 0.5) / GRID;
-    for (let k = 0; k < 3; k++) seed[i * 3 + k] = Math.random();
-  }
-  const lumA = new BufferAttribute(new Float32Array(count), 1);
-  const lumB = new BufferAttribute(new Float32Array(count), 1);
-  const geometry = new BufferGeometry();
-  geometry.setAttribute('position', new BufferAttribute(position, 3));
-  geometry.setAttribute('seed', new BufferAttribute(seed, 3));
-  geometry.setAttribute('lumA', lumA);
-  geometry.setAttribute('lumB', lumB);
-
-  const uniforms = {
-    uTime: { value: 0 },
-    uMorph: { value: 1 },
-    uTravel: { value: 1 },
-    uShock: { value: 1 },
-    uGlitch: { value: 0 },
-    uLag: { value: 0 },
-    uDpr: { value: 1 },
-    uPointer: { value: new Vector2(1e5, 1e5) },
-    uFrom: { value: new Vector4() },
-    uTo: { value: new Vector4() },
-    uTurn: { value: new Matrix3() },
-  };
-  const points = new Points(geometry, new ShaderMaterial({
-    uniforms, vertexShader, fragmentShader, transparent: true, depthWrite: false,
-  }));
-  points.frustumCulled = false;
+  const face = new Swarm(GRID, GRID, 22);
+  const text = new Swarm(TEXT_COLS, TEXT_ROWS, 60);
+  face.uniforms.uShock.value = 1;
+  const photo = host.querySelector<HTMLImageElement>('.profile-pic')!;
+  const caption = host.nextElementSibling as HTMLElement;
   const scene = new Scene();
-  scene.add(points);
+  scene.add(face.points, text.points);
   const camera = new PerspectiveCamera(1, 1, 10, DISTANCE * 3);
   camera.position.z = DISTANCE;
   let width = 0;
@@ -208,8 +284,10 @@ export function createCloud(host: HTMLElement): void {
   function resize(): void {
     width = document.documentElement.clientWidth;
     height = innerHeight;
-    uniforms.uDpr.value = Math.min(devicePixelRatio || 1, 2);
-    renderer.setPixelRatio(uniforms.uDpr.value);
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    face.uniforms.uDpr.value = dpr;
+    text.uniforms.uDpr.value = dpr;
+    renderer.setPixelRatio(dpr);
     renderer.setSize(width, height);
     // One world unit is one CSS pixel at z = 0.
     camera.fov = (2 * Math.atan(height / 2 / DISTANCE) * 180) / Math.PI;
@@ -217,12 +295,14 @@ export function createCloud(host: HTMLElement): void {
     camera.updateProjectionMatrix();
   }
 
-  /** Fills `out` with the current place of a stop: x, y, size, opacity. */
-  function locate(side: Side, out: Vector4): void {
+  /** Fills in where the face and its text belong at a stop: x, y, size, opacity. */
+  function locate({ side }: Stop, out: Vector4, textOut: Vector4): void {
     if (side === 'photo') {
-      const box = host.getBoundingClientRect();
-      const size = host.querySelector<HTMLElement>('.profile-pic')?.offsetWidth ?? 0;
-      out.set(box.left + box.width / 2 - width / 2, height / 2 - box.top - box.height / 2, size, 1);
+      const box = photo.getBoundingClientRect();
+      const below = caption.getBoundingClientRect();
+      const x = box.left + box.width / 2 - width / 2;
+      out.set(x, height / 2 - box.top - box.height / 2, photo.offsetWidth, 1);
+      textOut.set(x, height / 2 - below.top - below.height / 2, Math.min(380, width - 40), 1);
       return;
     }
     const margin = (width - CONTENT_WIDTH) / 2;
@@ -232,52 +312,53 @@ export function createCloud(host: HTMLElement): void {
     const drop = roomy ? Math.max(size / 2 + 16, height * 0.24) : size / 2 + 4;
     const y = height / 2 - NAV_HEIGHT - drop;
     // Without a free margin it sits small and faint above the headings, since text scrolls over it.
-    out.set((side === 'left' ? -1 : 1) * (width / 2 - inset), y, size, roomy ? 0.9 : 0.5);
+    const x = (side === 'left' ? -1 : 1) * (width / 2 - inset);
+    out.set(x, y, size, roomy ? 0.9 : 0.5);
+    // Too small to read there, so the text stays away.
+    textOut.set(x, y - size * 0.57, size, roomy ? 0.95 : 0);
   }
 
-  function wantedStop(): Side {
+  function wantedStop(): Stop {
     const box = host.getBoundingClientRect();
-    if (box.top + box.height / 2 > NAV_HEIGHT + 20) return 'photo';
-    let side: Side = STOPS[0]![1];
-    for (const [id, stop] of STOPS) {
-      const section = document.getElementById(id);
-      if (section && section.getBoundingClientRect().top < height * 0.55) side = stop;
+    if (box.top + box.height / 2 > NAV_HEIGHT + 20) return HOME;
+    let wanted = STOPS[0]!;
+    for (const stop of STOPS) {
+      const section = document.getElementById(stop.id);
+      if (section && section.getBoundingClientRect().top < height * 0.55) wanted = stop;
     }
-    return side;
+    return wanted;
   }
 
+  let line = 0;
+  let speaking = false;
+  let nextWords = 1.6;
+
+  function say(words: string): void {
+    text.become(drawText(words, to.side !== 'photo'));
+    speaking = true;
+    nextWords = TEXT_SHOWN;
+  }
+
+  function talk(dt: number): void {
+    nextWords -= dt;
+    if (nextWords > 0) return;
+    if (speaking) {
+      text.become(null);
+      speaking = false;
+      nextWords = TEXT_PAUSE;
+    } else {
+      say(to.lines[line % to.lines.length]!);
+      line++;
+    }
+  }
+
+  /** Fades the square photo out towards a circle. */
   function mask(lum: Float32Array): Float32Array {
-    for (let i = 0; i < count; i++) {
-      const r = Math.hypot(position[i * 3]!, position[i * 3 + 1]!);
+    for (let i = 0; i < lum.length; i++) {
+      const r = Math.hypot((i % GRID) + 0.5 - GRID / 2, Math.floor(i / GRID) + 0.5 - GRID / 2) / GRID;
       lum[i] = lum[i]! * Math.min(1, Math.max(0, (0.5 - r) / 0.05));
     }
     return lum;
-  }
-
-  let currentSrc = '';
-  async function show(src: string): Promise<void> {
-    currentSrc = src;
-    try {
-      const next = mask(sample(await loadImage(src)));
-      if (currentSrc !== src) return;
-      lumA.copyArray(lumB.array);
-      lumB.copyArray(next);
-      lumA.needsUpdate = true;
-      lumB.needsUpdate = true;
-      uniforms.uMorph.value = 0;
-      host.classList.add('has-cloud');
-      canvas.hidden = false;
-    } catch {
-      // A photo that cannot be read is shown as is.
-      if (currentSrc !== src) return;
-      host.classList.remove('has-cloud');
-      canvas.hidden = true;
-    }
-  }
-
-  function syncPhoto(): void {
-    const src = host.querySelector<HTMLImageElement>('.profile-pic')?.src;
-    if (src && src !== currentSrc) void show(src);
   }
 
   const pointer = { x: 0, y: 0, active: false };
@@ -290,18 +371,20 @@ export function createCloud(host: HTMLElement): void {
     if (event.pointerType !== 'mouse') pointer.active = false;
   });
   addEventListener('pointerdown', (event) => {
-    const { uTo, uShock } = uniforms;
+    const { uTo, uShock } = face.uniforms;
     if ((event.target as Element).closest('a,button,input,[class^="snowpack"]')) return;
     const dx = event.clientX - width / 2 - uTo.value.x;
     const dy = height / 2 - event.clientY - uTo.value.y;
-    if (Math.hypot(dx, dy) < uTo.value.z / 2) uShock.value = 1;
+    if (Math.hypot(dx, dy) > uTo.value.z / 2) return;
+    uShock.value = 1;
+    say(HIT_LINES[Math.floor(Math.random() * HIT_LINES.length)]!);
   });
 
   const goal = new Vector2();
   const look = new Euler();
   const turn = new Matrix4();
-  let from: Side = 'photo';
-  let to: Side = 'photo';
+  let from = HOME;
+  let to = HOME;
   let last = performance.now();
   let lastScroll = scrollY;
   let nextGlitch = 3;
@@ -310,9 +393,11 @@ export function createCloud(host: HTMLElement): void {
     requestAnimationFrame(frame);
     const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
     last = now;
-    const u = uniforms;
+    const u = face.uniforms;
+    const t = text.uniforms;
     u.uTime.value += dt;
     u.uMorph.value = Math.min(1, u.uMorph.value + dt / MORPH_SECONDS);
+    t.uMorph.value = Math.min(1, t.uMorph.value + dt / MORPH_SECONDS);
     u.uShock.value *= Math.exp(-dt * 2.6);
 
     u.uGlitch.value *= Math.exp(-dt * 7);
@@ -328,13 +413,19 @@ export function createCloud(host: HTMLElement): void {
       from = to;
       to = wanted;
       u.uTravel.value = 0;
+      // Falls silent for the trip and speaks up on arrival.
+      if (speaking) text.become(null);
+      speaking = false;
+      line = 0;
+      nextWords = TRAVEL_SECONDS * 0.8;
     }
-    locate(from, u.uFrom.value);
-    locate(to, u.uTo.value);
+    locate(from, u.uFrom.value, t.uFrom.value);
+    locate(to, u.uTo.value, t.uTo.value);
+    talk(dt);
 
     const scrolled = scrollY - lastScroll;
     lastScroll = scrollY;
-    const pull = to === 'photo' ? 0 : Math.max(-220, Math.min(220, (scrolled / dt) * 0.09));
+    const pull = to === HOME ? 0 : Math.max(-220, Math.min(220, (scrolled / dt) * 0.09));
     u.uLag.value += (pull - u.uLag.value) * (1 - Math.exp(-dt * 7));
 
     const px = pointer.x - width / 2;
@@ -355,13 +446,26 @@ export function createCloud(host: HTMLElement): void {
     look.y += (turnY - look.y) * ease;
     look.x += (turnX - look.x) * ease;
     u.uTurn.value.setFromMatrix4(turn.makeRotationFromEuler(look));
+    t.uTime.value = u.uTime.value;
+    t.uTravel.value = u.uTravel.value;
+    t.uGlitch.value = u.uGlitch.value * 0.4;
+    t.uLag.value = u.uLag.value;
+    t.uPointer.value.copy(target);
+    t.uTurn.value.copy(u.uTurn.value);
     renderer.render(scene, camera);
   }
 
   resize();
   addEventListener('resize', resize);
-  new MutationObserver(syncPhoto)
-    .observe(host, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
-  syncPhoto();
-  requestAnimationFrame(frame);
+  // Canvas text needs the web font up front, Turkish letters included.
+  const letters = [HOME, ...STOPS].flatMap((stop) => stop.lines).concat(HIT_LINES).join('');
+  void Promise.all([
+    loadImage(photo.src),
+    document.fonts.load(`700 26px ${TEXT_FONT}`, letters),
+  ]).then(([image]) => {
+    face.become(mask(sample(image)));
+    host.classList.add('has-cloud');
+    last = performance.now();
+    requestAnimationFrame(frame);
+  });
 }
